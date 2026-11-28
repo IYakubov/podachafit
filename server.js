@@ -13,6 +13,7 @@
  *    "Отключить" deletes it
  */
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
@@ -878,6 +879,18 @@ const BROADCASTS = {
   challenge1: `🏓 <b>Ракетка скучает…</b>\n\nТвой рейтинг сам себя не поднимет 😏 В твоём городе уже кто-то тренирует подачу, чтобы обыграть именно тебя.\n\nБрось вызов первым 👇`
 };
 const BROADCAST_BUTTONS = { challenge1: '🎯 Найти соперника' };
+// optional picture per broadcast: a file in public/broadcasts/ (the text becomes its caption, max 1024 characters)
+const BROADCAST_PHOTOS = { challenge1: 'broadcasts/challenge1.jpg' };
+async function tgBroadcastSend(chat, tag){
+  const pic = BROADCAST_PHOTOS[tag];
+  if (!pic || !fs.existsSync(path.join(__dirname, 'public', pic))) return tgSend(chat, BROADCASTS[tag], BROADCAST_BUTTONS[tag]);
+  const b = BROADCAST_BUTTONS[tag];
+  const btn = b ? (/^https:/.test(APP_URL) ? { text: b, web_app: { url: APP_URL } } : { text: b, url: APP_URL }) : null;
+  const r = await tgCall('sendPhoto', { chat_id: chat, photo: `${APP_URL}/${pic}?v=${tag}`, caption: BROADCASTS[tag], parse_mode: 'HTML',
+    reply_markup: btn ? { inline_keyboard: [[btn]] } : undefined });
+  if (r && !r.ok && (r.error_code === 403 || /chat not found/i.test(r.description || ''))) await q('UPDATE users SET tg_chat=NULL WHERE tg_chat=$1', [chat]);
+  return r;
+}
 async function adminBroadcast(){
   const test = String(process.env.BROADCAST_TEST || '').trim(), tag = String(process.env.BROADCAST || '').trim();
   if (!TG || (!test && !tag)) return;
@@ -888,7 +901,7 @@ async function adminBroadcast(){
       else {
         const o = OWNER_ID && (await q('SELECT tg_chat FROM users WHERE id=$1', [OWNER_ID])).rows[0];
         if (!o || !o.tg_chat) console.error('broadcast test: owner has no Telegram linked');
-        else { const r = await tgSend(o.tg_chat, BROADCASTS[test], BROADCAST_BUTTONS[test]); console.log(`broadcast test «${test}»: ${r && r.ok ? 'sent to owner' : 'failed ' + (r && r.description)}`); }
+        else { const r = await tgBroadcastSend(o.tg_chat, test); console.log(`broadcast test «${test}»: ${r && r.ok ? 'sent to owner' : 'failed ' + (r && r.description)}`); }
       }
     }
     if (!tag) return;
@@ -900,7 +913,7 @@ async function adminBroadcast(){
     console.log(`broadcast «${tag}»: sending to ${chats.length} players`);
     let ok = 0, fail = 0;
     for (const chat of chats){
-      const r = await tgSend(chat, BROADCASTS[tag], BROADCAST_BUTTONS[tag]);
+      const r = await tgBroadcastSend(chat, tag);
       if (r && r.ok) ok++; else fail++;
       await new Promise(res => setTimeout(res, 60));   // ~16 a second, well under Telegram's limit
     }
