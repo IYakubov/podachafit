@@ -881,13 +881,24 @@ const BROADCASTS = {
 const BROADCAST_BUTTONS = { challenge1: '🎯 Найти соперника' };
 // optional picture per broadcast: a file in public/broadcasts/ (the text becomes its caption, max 1024 characters)
 const BROADCAST_PHOTOS = { challenge1: 'broadcasts/challenge1.jpg' };
+const broadcastFileIds = {};
 async function tgBroadcastSend(chat, tag){
   const pic = BROADCAST_PHOTOS[tag];
   if (!pic || !fs.existsSync(path.join(__dirname, 'public', pic))) return tgSend(chat, BROADCASTS[tag], BROADCAST_BUTTONS[tag]);
   const b = BROADCAST_BUTTONS[tag];
   const btn = b ? (/^https:/.test(APP_URL) ? { text: b, web_app: { url: APP_URL } } : { text: b, url: APP_URL }) : null;
-  const r = await tgCall('sendPhoto', { chat_id: chat, photo: `${APP_URL}/${pic}?v=${tag}`, caption: BROADCASTS[tag], parse_mode: 'HTML',
-    reply_markup: btn ? { inline_keyboard: [[btn]] } : undefined });
+  // first send uploads the file; Telegram then gives a file_id that is reused for everyone else
+  let r = null;
+  try {
+    const fd = new FormData();
+    fd.append('chat_id', String(chat));
+    fd.append('caption', BROADCASTS[tag]); fd.append('parse_mode', 'HTML');
+    if (btn) fd.append('reply_markup', JSON.stringify({ inline_keyboard: [[btn]] }));
+    if (broadcastFileIds[tag]) fd.append('photo', broadcastFileIds[tag]);
+    else fd.append('photo', new Blob([fs.readFileSync(path.join(__dirname, 'public', pic))], { type: 'image/jpeg' }), path.basename(pic));
+    r = await (await fetch(`https://api.telegram.org/bot${TG}/sendPhoto`, { method: 'POST', body: fd })).json();
+    if (r && r.ok && r.result && r.result.photo) broadcastFileIds[tag] = r.result.photo[r.result.photo.length - 1].file_id;
+  } catch (e) { console.error('telegram: sendPhoto', e.message); }
   if (r && !r.ok && (r.error_code === 403 || /chat not found/i.test(r.description || ''))) await q('UPDATE users SET tg_chat=NULL WHERE tg_chat=$1', [chat]);
   return r;
 }
