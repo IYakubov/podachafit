@@ -871,6 +871,43 @@ async function adminDemo(){
   } catch (e) { console.error('admin demo:', e.message); }
 }
 
+/* admin: broadcasts. BROADCAST=<name from BROADCASTS> sends that message once to every player linked to the bot
+   (players who turned off both kinds of notifications are skipped). BROADCAST_TEST=<name> sends it only to the owner,
+   as many times as you restart — use it to check how it looks first. Each name is sent to everyone only once. */
+const BROADCASTS = {
+  challenge1: `🏓 <b>Ракетка скучает…</b>\n\nТвой рейтинг сам себя не поднимет 😏 В твоём городе уже кто-то тренирует подачу, чтобы обыграть именно тебя.\n\nБрось вызов первым 👇`
+};
+const BROADCAST_BUTTONS = { challenge1: '🎯 Найти соперника' };
+async function adminBroadcast(){
+  const test = String(process.env.BROADCAST_TEST || '').trim(), tag = String(process.env.BROADCAST || '').trim();
+  if (!TG || (!test && !tag)) return;
+  try {
+    await q('CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text)');
+    if (test) {
+      if (!BROADCASTS[test]) { console.error(`broadcast test: unknown name «${test}»`); }
+      else {
+        const o = OWNER_ID && (await q('SELECT tg_chat FROM users WHERE id=$1', [OWNER_ID])).rows[0];
+        if (!o || !o.tg_chat) console.error('broadcast test: owner has no Telegram linked');
+        else { const r = await tgSend(o.tg_chat, BROADCASTS[test], BROADCAST_BUTTONS[test]); console.log(`broadcast test «${test}»: ${r && r.ok ? 'sent to owner' : 'failed ' + (r && r.description)}`); }
+      }
+    }
+    if (!tag) return;
+    if (!BROADCASTS[tag]) { console.error(`broadcast: unknown name «${tag}»`); return; }
+    // claim the name first, so a restart never sends it twice
+    const claim = await q(`INSERT INTO settings (key, value) VALUES ($1, now()::text) ON CONFLICT (key) DO NOTHING RETURNING key`, ['broadcast:' + tag]);
+    if (!claim.rowCount) { console.log(`broadcast «${tag}»: already sent earlier, skipping`); return; }
+    const chats = (await q(`SELECT DISTINCT tg_chat FROM users WHERE tg_chat IS NOT NULL AND NOT demo AND (tg_mine OR tg_city)`)).rows.map(r => r.tg_chat);
+    console.log(`broadcast «${tag}»: sending to ${chats.length} players`);
+    let ok = 0, fail = 0;
+    for (const chat of chats){
+      const r = await tgSend(chat, BROADCASTS[tag], BROADCAST_BUTTONS[tag]);
+      if (r && r.ok) ok++; else fail++;
+      await new Promise(res => setTimeout(res, 60));   // ~16 a second, well under Telegram's limit
+    }
+    console.log(`broadcast «${tag}»: done — ${ok} delivered, ${fail} failed (blocked the bot / deleted chat)`);
+  } catch (e) { console.error('broadcast:', e.message); }
+}
+
 (async () => {
   for (let i = 0; i < 10; i++){ try { await migrate(); break; } catch (e) { console.error('DB not ready:', e.message); await new Promise(r => setTimeout(r, 3000)); if (i === 9) process.exit(1); } }
   await adminKeepOnly();
@@ -883,6 +920,7 @@ async function adminDemo(){
   await adminRecent();
   housekeeping(); setInterval(housekeeping, 5 * 60e3);
   tgSetup().catch(e => console.error('telegram setup:', e.message));
+  adminBroadcast();
   CLUBS.setup().catch(e => console.error('clubs bot setup:', e.message));
   app.listen(PORT, () => console.log(`podacha.fit listening on ${PORT}`));
 })();
