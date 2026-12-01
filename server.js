@@ -350,7 +350,19 @@ async function adminFind(){
       console.log(`find «${w}»: ${us.length} account(s)` + (us.length ? '' : ''));
       for (const u of us) console.log(`  account «${u.nick}» ${u.city}, made ${u.created_at.toISOString().slice(0, 16)}, rating ${u.rating}, ${u.wins}W/${u.losses}L, Telegram ${u.tg ? 'linked' : 'not linked'}${u.demo ? ', DEMO' : ''}`);
       const cs = (await q(`SELECT id, name, city, status, tg_user, created_at FROM clubs WHERE lower(name) LIKE $1 ORDER BY id LIMIT 20`, ['%' + w + '%'])).rows;
-      for (const c of cs) console.log(`  club #${c.id} «${c.name}» ${c.city} [${c.status}]${c.tg_user ? ' @' + c.tg_user : ''}, applied ${c.created_at.toISOString().slice(0, 16)}`);
+      for (const c of cs) {
+        console.log(`  club #${c.id} «${c.name}» ${c.city} [${c.status}]${c.tg_user ? ' @' + c.tg_user : ''}, applied ${c.created_at.toISOString().slice(0, 16)}`);
+        const full = (await q('SELECT * FROM clubs WHERE id=$1', [c.id])).rows[0];
+        console.log(`    fields: ${Object.entries(full).filter(([k]) => !['id', 'tg_chat'].includes(k)).map(([k, v]) => k + '=' + (v instanceof Date ? v.toISOString().slice(0, 16) : JSON.stringify(v))).join(' | ')}`);
+        if (full.tg_chat) {
+          const pu = (await q(`SELECT u.nick, u.city, u.created_at, u.rating, u.wins, u.losses FROM users u WHERE u.tg_chat=$1 OR u.id IN (SELECT user_id FROM tg_owners WHERE tg_id=$1)`, [full.tg_chat])).rows;
+          console.log(`    owner's player account: ${pu.length ? pu.map(u => `«${u.nick}» ${u.city}, made ${u.created_at.toISOString().slice(0, 10)}, rating ${u.rating}, ${u.wins}W/${u.losses}L`).join('; ') : 'none'}`);
+        }
+      }
+      const ms = (await q(`SELECT m.created_at, m.when_at, m.status, m.place, ua.nick AS a, ub.nick AS b FROM matches m JOIN users ua ON ua.id=m.a LEFT JOIN users ub ON ub.id=m.b
+          WHERE lower(m.place) LIKE $1 ORDER BY m.created_at`, ['%' + w + '%'])).rows;
+      console.log(`  matches with place containing «${w}»: ${ms.length}`);
+      for (const m of ms) console.log(`    ${m.created_at.toISOString().slice(0, 16)} «${m.a}» vs «${m.b || 'anyone'}» at «${m.place}» play ${m.when_at.toISOString().slice(0, 16)} [${m.status}]`);
     }
   } catch (e) { console.error('find:', e.message); }
 }
