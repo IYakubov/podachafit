@@ -341,6 +341,19 @@ async function findOwner(){
   } catch (e) { console.error('owner:', e.message); }
 }
 /* admin: INSPECT_NICK=<nick> prints one account's history to the logs on start (read-only) */
+/* admin: FIND_NAMES=word1,word2 prints accounts and clubs whose name contains any of the words (read-only) */
+async function adminFind(){
+  const words = String(process.env.FIND_NAMES || '').split(',').map(w => w.trim().toLowerCase()).filter(Boolean); if (!words.length) return;
+  try {
+    for (const w of words) {
+      const us = (await q(`SELECT nick, city, created_at, rating, wins, losses, demo, tg_chat IS NOT NULL AS tg FROM users WHERE nick_lower LIKE $1 ORDER BY created_at LIMIT 30`, ['%' + w + '%'])).rows;
+      console.log(`find «${w}»: ${us.length} account(s)` + (us.length ? '' : ''));
+      for (const u of us) console.log(`  account «${u.nick}» ${u.city}, made ${u.created_at.toISOString().slice(0, 16)}, rating ${u.rating}, ${u.wins}W/${u.losses}L, Telegram ${u.tg ? 'linked' : 'not linked'}${u.demo ? ', DEMO' : ''}`);
+      const cs = (await q(`SELECT id, name, city, status, tg_user, created_at FROM clubs WHERE lower(name) LIKE $1 ORDER BY id LIMIT 20`, ['%' + w + '%'])).rows;
+      for (const c of cs) console.log(`  club #${c.id} «${c.name}» ${c.city} [${c.status}]${c.tg_user ? ' @' + c.tg_user : ''}, applied ${c.created_at.toISOString().slice(0, 16)}`);
+    }
+  } catch (e) { console.error('find:', e.message); }
+}
 async function adminInspect(){
   const nick = String(process.env.INSPECT_NICK || '').trim().toLowerCase(); if (!nick) return;
   try {
@@ -940,6 +953,7 @@ async function adminBroadcast(){
   await findOwner();
   await adminClearActive();
   await adminInspect();
+  await adminFind();
   await adminRegions();
   await adminRecent();
   housekeeping(); setInterval(housekeeping, 5 * 60e3);
