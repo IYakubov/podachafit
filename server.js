@@ -366,6 +366,30 @@ async function adminFind(){
     }
   } catch (e) { console.error('find:', e.message); }
 }
+/* admin: REPORT_STATS=<any word> prints overall numbers to the logs on start (read-only). Days are Tashkent days. */
+async function adminStats(){
+  if (!String(process.env.REPORT_STATS || '').trim()) return;
+  try {
+    const one = async (sql, a = []) => (await q(sql, a)).rows;
+    const D = c => `to_char(${c} AT TIME ZONE 'Asia/Tashkent', 'MM-DD')`;
+    const [t] = await one(`SELECT count(*)::int AS players, count(*) FILTER (WHERE tg_chat IS NOT NULL)::int AS tg FROM users WHERE NOT demo`);
+    console.log(`stats players: ${t.players} real (${t.tg} linked to the bot)`);
+    console.log('stats signups by day: ' + (await one(`SELECT ${D('created_at')} d, count(*)::int n FROM users WHERE NOT demo GROUP BY 1 ORDER BY 1`)).map(r => `${r.d}=${r.n}`).join(' '));
+    const real = `NOT EXISTS (SELECT 1 FROM users x WHERE x.demo AND (x.id = m.a OR x.id = m.b))`;
+    console.log('stats matches by status: ' + (await one(`SELECT status, count(*)::int n FROM matches m WHERE ${real} GROUP BY 1 ORDER BY 2 DESC`)).map(r => `${r.status}=${r.n}`).join(' '));
+    console.log('stats challenges by day: ' + (await one(`SELECT ${D('created_at')} d, count(*)::int n FROM matches m WHERE ${real} GROUP BY 1 ORDER BY 1`)).map(r => `${r.d}=${r.n}`).join(' '));
+    console.log('stats done by day: ' + (await one(`SELECT ${D('updated_at')} d, count(*)::int n FROM matches m WHERE status='done' AND ${real} GROUP BY 1 ORDER BY 1`)).map(r => `${r.d}=${r.n}`).join(' '));
+    const [p] = await one(`WITH pl AS (SELECT a AS u FROM matches m WHERE status='done' AND ${real} UNION ALL SELECT b FROM matches m WHERE status='done' AND ${real})
+      SELECT count(DISTINCT u)::int AS played, (SELECT count(*)::int FROM (SELECT u FROM pl GROUP BY u HAVING count(*) >= 2) z) AS two, (SELECT count(*)::int FROM (SELECT u FROM pl GROUP BY u HAVING count(*) >= 3) z) AS three FROM pl`);
+    console.log(`stats players with a finished game: ${p.played} (2+ games: ${p.two}, 3+ games: ${p.three})`);
+    const [c] = await one(`WITH act AS (SELECT a AS u FROM matches m WHERE ${real} UNION SELECT b FROM matches m WHERE b IS NOT NULL AND ${real}) SELECT count(*)::int n FROM act`);
+    console.log(`stats players who created or accepted any challenge: ${c.n}`);
+    console.log('stats players by city (top): ' + (await one(`SELECT city, count(*)::int n FROM users WHERE NOT demo GROUP BY 1 ORDER BY 2 DESC LIMIT 12`)).map(r => `${r.city}=${r.n}`).join(' '));
+    console.log('stats top players: ' + (await one(`SELECT nick, rating, wins, losses FROM users WHERE NOT demo AND wins + losses > 0 ORDER BY rating DESC LIMIT 8`)).map(r => `${r.nick} ${r.rating} (${r.wins}-${r.losses})`).join(', '));
+    console.log('stats clubs: ' + (await one(`SELECT status, count(*)::int n FROM clubs GROUP BY 1`)).map(r => `${r.status}=${r.n}`).join(' '));
+    console.log('stats places (done+booked): ' + (await one(`SELECT place, count(*)::int n FROM matches m WHERE status IN ('done','booked','check') AND ${real} GROUP BY 1 ORDER BY 2 DESC LIMIT 8`)).map(r => `«${r.place}»=${r.n}`).join(' | '));
+  } catch (e) { console.error('stats:', e.message); }
+}
 async function adminInspect(){
   const nick = String(process.env.INSPECT_NICK || '').trim().toLowerCase(); if (!nick) return;
   try {
@@ -965,6 +989,7 @@ async function adminBroadcast(){
   await findOwner();
   await adminClearActive();
   await adminInspect();
+  await adminStats();
   await adminFind();
   await adminRegions();
   await adminRecent();
