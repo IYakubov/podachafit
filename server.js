@@ -925,11 +925,12 @@ async function adminDemo(){
    (players who turned off both kinds of notifications are skipped). BROADCAST_TEST=<name> sends it only to the owner,
    as many times as you restart — use it to check how it looks first. Each name is sent to everyone only once. */
 const BROADCASTS = {
-  challenge1: `🏓 <b>Ракетка скучает…</b>\n\nТвой рейтинг сам себя не поднимет 😏 В твоём городе уже кто-то тренирует подачу, чтобы обыграть именно тебя.\n\nБрось вызов первым 👇`
+  challenge1: `🏓 <b>Ракетка скучает…</b>\n\nТвой рейтинг сам себя не поднимет 😏 В твоём городе уже кто-то тренирует подачу, чтобы обыграть именно тебя.\n\nБрось вызов первым 👇`,
+  constitution1: `🇺🇿 <b>С праздником, дорогие игроки!</b>\n\n8 декабря — День Конституции Республики Узбекистан. День, когда мы особенно гордимся своей страной ❤️\n\nСильная страна начинается с сильных людей. Каждая победа за столом — маленький вклад в спортивную славу Узбекистана 💪\n\nСегодня выходной: время для игры, друзей и праздника 🏓`
 };
-const BROADCAST_BUTTONS = { challenge1: '🎯 Найти соперника' };
+const BROADCAST_BUTTONS = { challenge1: '🎯 Найти соперника', constitution1: '🏓 Бросить вызов' };
 // optional picture per broadcast: a file in public/broadcasts/ (the text becomes its caption, max 1024 characters)
-const BROADCAST_PHOTOS = { challenge1: 'broadcasts/challenge1.jpg' };
+const BROADCAST_PHOTOS = { challenge1: 'broadcasts/challenge1.jpg', constitution1: 'broadcasts/constitution1.jpg' };
 const broadcastFileIds = {};
 async function tgBroadcastSend(chat, tag){
   const pic = BROADCAST_PHOTOS[tag];
@@ -956,7 +957,7 @@ async function adminBroadcast(){
   if (!TG || (!test && !tag)) return;
   try {
     await q('CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text)');
-    if (test) {
+    if (test && !adminBroadcast.timed) {
       if (!BROADCASTS[test]) { console.error(`broadcast test: unknown name «${test}»`); }
       else {
         const o = OWNER_ID && (await q('SELECT tg_chat FROM users WHERE id=$1', [OWNER_ID])).rows[0];
@@ -966,6 +967,15 @@ async function adminBroadcast(){
     }
     if (!tag) return;
     if (!BROADCASTS[tag]) { console.error(`broadcast: unknown name «${tag}»`); return; }
+    // BROADCAST_AT=2026-12-08T00:00+05:00 waits until that moment (survives restarts: each start re-schedules)
+    const at = Date.parse(String(process.env.BROADCAST_AT || '').trim());
+    if (!adminBroadcast.timed && at && at > Date.now()) {
+      const done = (await q(`SELECT 1 FROM settings WHERE key=$1`, ['broadcast:' + tag])).rowCount;
+      if (done) { console.log(`broadcast «${tag}»: already sent earlier, skipping`); return; }
+      console.log(`broadcast «${tag}»: scheduled for ${new Date(at).toISOString()} (in ${Math.round((at - Date.now()) / 60e3)} min)`);
+      const wait = () => { const left = at - Date.now(); if (left > 0) return setTimeout(wait, Math.min(left, 3600e3)); adminBroadcast.timed = true; adminBroadcast(); };
+      wait(); return;
+    }
     // claim the name first, so a restart never sends it twice
     const claim = await q(`INSERT INTO settings (key, value) VALUES ($1, now()::text) ON CONFLICT (key) DO NOTHING RETURNING key`, ['broadcast:' + tag]);
     if (!claim.rowCount) { console.log(`broadcast «${tag}»: already sent earlier, skipping`); return; }
