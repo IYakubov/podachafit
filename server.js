@@ -176,10 +176,16 @@ let BOT_NAME = '';
 const h = t => String(t ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 async function tgCall(method, body){
   if (!TG) return null;
-  try {
-    const r = await fetch(`https://api.telegram.org/bot${TG}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    return await r.json();
-  } catch (e) { console.error('telegram:', method, e.message); return null; }
+  // a network blip ("fetch failed") gets two more tries a few seconds apart, so the message is not lost
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${TG}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return await r.json();
+    } catch (e) {
+      if (i === 2) { console.error('telegram:', method, e.message); return null; }
+      await new Promise(res => setTimeout(res, 2000 * (i + 1)));
+    }
+  }
 }
 async function tgSend(chat, html, button){
   // the button opens the app right inside Telegram (Mini App) when the address is https
@@ -199,7 +205,7 @@ async function tgDrain(){
   tgBusy = false;
 }
 const whenRu = t => new Date(t).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent', weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-const rateRu = u => u.wins + u.losses > 0 ? `рейтинг ${u.rating}` : 'новичок';
+const rateRu = u => u && u.wins + u.losses > 0 ? `рейтинг ${u.rating}` : 'новичок';
 async function tgPersonal(userId, kind, matchId, actorId){
   const u = (await q('SELECT tg_chat, tg_mine, demo, nick FROM users WHERE id=$1', [userId])).rows[0];
   if (!u) return;
